@@ -18,6 +18,22 @@ inputs:
     description: "OpenAI API key used by Codex."
     required: false
     default: ""
+  github-oidc:
+    description: "Authenticate the proxy with GitHub OIDC. Requires id-token: write, identity-provider-id, and service-account-id."
+    required: false
+    default: "false"
+  oidc-audience:
+    description: "Audience configured on the OpenAI workload identity provider. Used with github-oidc."
+    required: false
+    default: "https://api.openai.com"
+  identity-provider-id:
+    description: "OpenAI workload identity provider ID. Requires github-oidc: true."
+    required: false
+    default: ""
+  service-account-id:
+    description: "OpenAI service account ID selected by the workload identity mapping. Requires github-oidc: true."
+    required: false
+    default: ""
   responses-api-endpoint:
     description: "New proxies use the OpenAI endpoint by default. An override requires `openai-api-key`. Reuse keeps the original endpoint."
     required: false
@@ -132,12 +148,31 @@ runs:
       shell: bash
       env:
         NEEDS_EXECVE: ${{ runner.os == 'Linux' && inputs['safety-strategy'] == 'drop-sudo' && (inputs.prompt != '' || inputs['prompt-file'] != '') }}
+        GITHUB_OIDC: ${{ inputs['github-oidc'] }}
         HAS_API_KEY: ${{ inputs['openai-api-key'] != '' }}
         UPSTREAM_URL: ${{ inputs['responses-api-endpoint'] }}
+        OIDC_AUDIENCE: ${{ inputs['oidc-audience'] }}
+        IDENTITY_PROVIDER_ID: ${{ inputs['identity-provider-id'] }}
+        SERVICE_ACCOUNT_ID: ${{ inputs['service-account-id'] }}
       run: |
         fail() { echo "$1" >&2; exit 1; }
-        [[ -z "$UPSTREAM_URL" || "$HAS_API_KEY" == true ]] ||
-          fail "responses-api-endpoint requires openai-api-key."
+        case "$GITHUB_OIDC" in
+          true)
+            [[ "$HAS_API_KEY" == false && -z "$UPSTREAM_URL" ]] ||
+              fail "github-oidc cannot be combined with openai-api-key or responses-api-endpoint."
+            [[ -n "$OIDC_AUDIENCE" && -n "$IDENTITY_PROVIDER_ID" && -n "$SERVICE_ACCOUNT_ID" ]] ||
+              fail "github-oidc requires oidc-audience, identity-provider-id and service-account-id."
+            [[ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" && -n "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]] ||
+              fail "GitHub OIDC requires id-token: write on the job."
+            ;;
+          false)
+            [[ -z "$UPSTREAM_URL" || "$HAS_API_KEY" == true ]] ||
+              fail "responses-api-endpoint requires openai-api-key."
+            [[ -z "$IDENTITY_PROVIDER_ID" && -z "$SERVICE_ACCOUNT_ID" ]] ||
+              fail "identity-provider-id and service-account-id require github-oidc: true."
+            ;;
+          *) fail "github-oidc must be 'true' or 'false'." ;;
+        esac
 
         # Skip setup-node so its post step cannot run with the job's OIDC credentials.
         if [[ -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" && -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]]; then
@@ -223,7 +258,7 @@ runs:
 
     - name: Check Responses API proxy status
       id: check_proxy
-      if: ${{ inputs['openai-api-key'] != '' }}
+      if: ${{ inputs['openai-api-key'] != '' || inputs['github-oidc'] == 'true' }}
       shell: bash
       env:
         SERVER_INFO_FILE: ${{ steps.derive_server_info.outputs.server_info_file }}
@@ -241,8 +276,12 @@ runs:
       if: ${{ steps.check_proxy.outcome == 'success' }}
       env:
         SERVER_INFO_FILE: ${{ steps.derive_server_info.outputs.server_info_file }}
+        GITHUB_OIDC: ${{ inputs['github-oidc'] }}
         PROXY_API_KEY: ${{ inputs['openai-api-key'] }}
         UPSTREAM_URL: ${{ inputs['responses-api-endpoint'] }}
+        OIDC_AUDIENCE: ${{ inputs['oidc-audience'] }}
+        IDENTITY_PROVIDER_ID: ${{ inputs['identity-provider-id'] }}
+        SERVICE_ACCOUNT_ID: ${{ inputs['service-account-id'] }}
       shell: bash
       run: |
         set -euo pipefail
@@ -252,12 +291,27 @@ runs:
           --server-info "$SERVER_INFO_FILE"
         )
 
+        credential_env=PROXY_API_KEY
         max_wait_seconds=10
-        if [ -n "$UPSTREAM_URL" ]; then
+        if [ "$GITHUB_OIDC" = true ]; then
+          # Check support before sending the job's request token to a pinned proxy.
+          if ! env -u PROXY_API_KEY -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_RUNTIME_TOKEN \
+            -u NODE_OPTIONS NODE_OPTIONS=--disable-sigusr1 \
+            codex-responses-api-proxy --help | grep -- '--github-oidc' >/dev/null; then
+            echo "Installed codex-version does not support GitHub OIDC (--github-oidc)." >&2
+            exit 1
+          fi
+          credential_env=ACTIONS_ID_TOKEN_REQUEST_TOKEN
+          max_wait_seconds=75  # Two token exchanges, each with a 30-second timeout.
+          args+=(--github-oidc --oidc-audience "$OIDC_AUDIENCE"
+            --identity-provider-id "$IDENTITY_PROVIDER_ID"
+            --service-account-id "$SERVICE_ACCOUNT_ID"
+            --github-oidc-request-url "$ACTIONS_ID_TOKEN_REQUEST_URL")
+        elif [ -n "$UPSTREAM_URL" ]; then
           args+=(--upstream-url "$UPSTREAM_URL")
         fi
 
-        printenv PROXY_API_KEY | (
+        printenv "$credential_env" | (
           exec env -u PROXY_API_KEY -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_RUNTIME_TOKEN \
             -u NODE_OPTIONS NODE_OPTIONS=--disable-sigusr1 "${args[@]}"
         ) &
@@ -295,7 +349,7 @@ runs:
     # This step has an output named `port`.
     - name: Read server info
       id: read_server_info
-      if: ${{ inputs['openai-api-key'] != '' || inputs.prompt != '' || inputs['prompt-file'] != '' }}
+      if: ${{ inputs['openai-api-key'] != '' || inputs['github-oidc'] == 'true' || inputs.prompt != '' || inputs['prompt-file'] != '' }}
       shell: bash
       env:
         ACTION_PATH: ${{ github.action_path }}
@@ -320,7 +374,7 @@ runs:
           --safety-strategy "$SAFETY_STRATEGY"
 
     - name: Enable Linux user namespaces for bubblewrap
-      if: ${{ runner.os == 'Linux' && runner.environment == 'github-hosted' && (inputs['openai-api-key'] != '' || inputs.prompt != '' || inputs['prompt-file'] != '') }}
+      if: ${{ runner.os == 'Linux' && runner.environment == 'github-hosted' && (inputs['openai-api-key'] != '' || inputs['github-oidc'] == 'true' || inputs.prompt != '' || inputs['prompt-file'] != '') }}
       shell: bash
       run: |
         set -euo pipefail
@@ -347,7 +401,7 @@ runs:
         fi
 
     - name: Drop sudo privilege, if appropriate
-      if: ${{ inputs['safety-strategy'] == 'drop-sudo' && (inputs['openai-api-key'] != '' || inputs.prompt != '' || inputs['prompt-file'] != '') && (runner.os != 'Linux' || (inputs.prompt == '' && inputs['prompt-file'] == '')) }}
+      if: ${{ inputs['safety-strategy'] == 'drop-sudo' && (inputs['openai-api-key'] != '' || inputs['github-oidc'] == 'true' || inputs.prompt != '' || inputs['prompt-file'] != '') && (runner.os != 'Linux' || (inputs.prompt == '' && inputs['prompt-file'] == '')) }}
       shell: bash
       env:
         ACTION_PATH: ${{ github.action_path }}
@@ -368,7 +422,7 @@ runs:
         esac
 
     - name: Verify sudo privilege removed
-      if: ${{ inputs['safety-strategy'] == 'drop-sudo' && (inputs['openai-api-key'] != '' || inputs.prompt != '' || inputs['prompt-file'] != '') && (runner.os != 'Linux' || (inputs.prompt == '' && inputs['prompt-file'] == '')) }}
+      if: ${{ inputs['safety-strategy'] == 'drop-sudo' && (inputs['openai-api-key'] != '' || inputs['github-oidc'] == 'true' || inputs.prompt != '' || inputs['prompt-file'] != '') && (runner.os != 'Linux' || (inputs.prompt == '' && inputs['prompt-file'] == '')) }}
       shell: bash
       run: |
         if sudo -n true 2>/dev/null; then
