@@ -293,3 +293,46 @@ test("defers Linux sudo cleanup to the protected Codex launcher", () => {
     assert.equal(condition, `      if: ${expected}`);
   }
 });
+
+test("auth validation gates setup-node on job credentials, including proxy reuse", { skip: process.platform === "win32" }, (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "codex-auth-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const output = path.join(dir, "output");
+  writeFileSync(path.join(dir, "npm"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  const env = {
+    ...process.env, PATH: `${dir}:${process.env.PATH}`, GITHUB_OUTPUT: output,
+    ACTIONS_ID_TOKEN_REQUEST_TOKEN: "", ACTIONS_ID_TOKEN_REQUEST_URL: "",
+  };
+  assert.match(actionStep("Ensure Node.js available"), /steps.auth.outputs.setup-node == 'true'/);
+  const script = actionScript("Validate authentication settings");
+  for (const [inputs, error] of [
+    [{}, null],
+    [{ ACTIONS_ID_TOKEN_REQUEST_TOKEN: oidc.ACTIONS_ID_TOKEN_REQUEST_TOKEN }, null],
+  ]) {
+    writeFileSync(output, "");
+    const result = spawnSync("bash", ["-c", script], { encoding: "utf8", env: { ...env, ...inputs } });
+    assert.equal(result.status, error ? 1 : 0, result.stderr);
+    if (error) assert.ok(result.stderr.includes(error), result.stderr);
+    const setupNode = !error && !inputs.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
+    assert.equal(readFileSync(output, "utf8"), setupNode ? "setup-node=true\n" : "");
+    assert.doesNotMatch(result.stdout + result.stderr, /synthetic-credential|idp-test|acct-test/);
+  }
+  const needsExecve = "runner.os == 'Linux' && inputs['safety-strategy'] == 'drop-sudo' && (inputs.prompt != '' || inputs['prompt-file'] != '')";
+  assert.ok(actionStep("Validate authentication settings").includes(`NEEDS_EXECVE: \${{ ${needsExecve} }}`));
+  writeFileSync(path.join(dir, "no-execve.cjs"), "delete process.execve;");
+  writeFileSync(path.join(dir, "node"), '#!/bin/sh\nexec "$TEST_NODE" --require "$TEST_SHIM" "$@"\n', { mode: 0o755 });
+  for (const required of [false, true]) {
+    const result = spawnSync("bash", ["-c", script], {
+      encoding: "utf8",
+      env: {
+        ...env, ...oidc, NEEDS_EXECVE: String(required),
+        TEST_NODE: process.execPath, TEST_SHIM: path.join(dir, "no-execve.cjs"),
+      },
+    });
+    assert.equal(result.status, required ? 1 : 0, result.stderr);
+  }
+  writeFileSync(path.join(dir, "node"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  const incompatible = spawnSync("bash", ["-c", script], { encoding: "utf8", env: { ...env, ...oidc } });
+  assert.equal(incompatible.status, 1);
+  assert.match(incompatible.stderr, /Node\.js 24 is recommended/);
+});
