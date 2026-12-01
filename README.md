@@ -180,6 +180,18 @@ See [Protecting your `OPENAI_API_KEY`](./docs/security.md#protecting-your-openai
 - **Linux/macOS**: All options for `safety-strategy` are supported. Linux `drop-sudo` requires passwordless `sudo`, `/usr/bin/setpriv`, and `/usr/bin/setfacl` (the `acl` package), with ACL support on `/run`, before Codex starts. World-writable sockets with an empty ACL mask are rejected before cleanup because Linux may ignore named-user ACLs in that case. The action verifies that the kernel denies runner access before launching Codex. Any mode that uses bubblewrap, including the default `workspace-write` sandbox and built-in `:workspace`/`:read-only` profiles, also requires working unprivileged user namespaces; setuid-only bubblewrap installations are unsupported because `no_new_privs` is enforced for every Linux `drop-sudo` Codex launch. Sandbox-backend startup errors occur after the irreversible account and socket cleanup, so validate self-hosted runner configurations on disposable hosts. Running the action again with a prompt after `sudo` has already been removed fails instead of running without these protections. Run subsequent work requiring elevated privileges in a fresh `job` on a new host.
 - **GitHub-hosted Linux runners**: The action enables unprivileged user namespaces during setup and clears Ubuntu's AppArmor gate when present. This avoids the `bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted` failure seen on newer hosted images. Self-hosted Linux runners must enable unprivileged user namespaces, allow a sufficient `user.max_user_namespaces`, and configure AppArmor or SELinux to permit them before using bubblewrap-backed `drop-sudo` modes.
 
+### A variable is missing from a command run by Codex
+
+A workflow step's `env:` sets the Action's environment. On Linux, the default
+`drop-sudo` strategy passes that environment to the Codex CLI after dropping
+privileges and removing shell startup and `sudo` bookkeeping variables. Codex
+builds a separate environment for the commands it runs using its shell
+environment policy, so a variable the CLI receives can be absent from a command.
+
+When troubleshooting, use a non-secret marker and check only for its presence.
+Record the Action revision, `codex-version`, and `safety-strategy`. Protected
+runs reject `shell_environment_policy` overrides passed through `codex-args`.
+
 ## Outputs
 
 | Name            | Description                             |
