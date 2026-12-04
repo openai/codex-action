@@ -130,6 +130,7 @@ writeFileSync(process.env.PROXY_READY_FILE, JSON.stringify({
   apiKeyInEnvironment: Object.hasOwn(process.env, "PROXY_API_KEY"),
   receivedApiKey: readFileSync(0, "utf8") === ${JSON.stringify(`${secret}\n`)},
 }));
+writeFileSync(process.env.SERVER_INFO_FILE, "{}");
 setInterval(() => {}, 1000);
 `
     );
@@ -340,7 +341,7 @@ test("auth validation gates setup-node on job credentials, including proxy reuse
   assert.match(incompatible.stderr, /Node\.js 24 is recommended/);
 });
 
-test("proxy startup honors the API endpoint and rejects explicit authentication on reuse", { skip: process.platform === "win32" }, (t) => {
+test("proxy startup honors the API endpoint, rejects reuse and reports failures", { skip: process.platform === "win32" }, (t) => {
   const dir = mkdtempSync(path.join(tmpdir(), "codex-proxy-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const server = path.join(dir, "server info.json");
@@ -354,6 +355,10 @@ for (const name of ["PROXY_API_KEY", "ACTIONS_ID_TOKEN_REQUEST_TOKEN", "ACTIONS_
 const expected = "synthetic-key";
 if (fs.readFileSync(0, "utf8") !== expected + "\\n") throw new Error("incorrect stdin");
 if (env.NODE_OPTIONS !== "--disable-sigusr1") throw new Error("unsafe Node options");
+if (env.FAIL_EXCHANGE) {
+  console.error("token exchange failed (HTTP 403)");
+  process.exit(42);
+}
 fs.writeFileSync(env.SERVER_INFO_FILE, JSON.stringify(process.argv.slice(2)));
 `, { mode: 0o755 });
   const env = {
@@ -371,6 +376,7 @@ fs.writeFileSync(env.SERVER_INFO_FILE, JSON.stringify(process.argv.slice(2)));
   }
   const api = { PROXY_API_KEY: "synthetic-key", UPSTREAM_URL: "https://azure.example" };
   const baseArgs = ["--http-shutdown", "--server-info", server];
+  launch({ ...api, FAIL_EXCHANGE: "1" }, /token exchange failed \(HTTP 403\)[\s\S]*exit code 42/);
   launch(api);
   assert.deepEqual(JSON.parse(readFileSync(server)), [...baseArgs, "--upstream-url", api.UPSTREAM_URL]);
   launch(api, /Omit authentication inputs.*responses-api-endpoint[\s\S]*fresh job or use a new codex-home/);
