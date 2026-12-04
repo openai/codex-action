@@ -18,6 +18,12 @@ import { fileURLToPath } from "node:url";
 const actionPath = fileURLToPath(new URL("../action.yml", import.meta.url));
 const action = readFileSync(actionPath, "utf8");
 
+const oidc = {
+  ACTIONS_ID_TOKEN_REQUEST_URL: "https://example.test/oidc?job=1&audience=old",
+  ACTIONS_ID_TOKEN_REQUEST_TOKEN: "synthetic-credential",
+  ACTIONS_RUNTIME_TOKEN: "synthetic-credential",
+};
+
 function actionStep(name) {
   const marker = `    - name: ${name}\n`;
   const start = action.indexOf(marker);
@@ -27,14 +33,24 @@ function actionStep(name) {
   return action.slice(start, next < 0 ? undefined : next);
 }
 
+function actionScript(name) {
+  const step = actionStep(name);
+  const marker = "      run: |\n";
+  const start = step.indexOf(marker);
+  assert.notEqual(start, -1, `missing script for ${name}`);
+  return step
+    .slice(start + marker.length)
+    .split("\n")
+    .map((line) => (line.startsWith("        ") ? line.slice(8) : line))
+    .join("\n");
+}
+
 test("Responses proxy replaces inherited Node options without exposing its API key", () => {
   const step = actionStep("Start Responses API proxy");
 
-  assert.match(
-    step,
-    /exec env -u PROXY_API_KEY -u NODE_OPTIONS NODE_OPTIONS=--disable-sigusr1 "\$\{args\[@\]\}" <<< "\$PROXY_API_KEY"/
-  );
-  assert.doesNotMatch(step, /printenv PROXY_API_KEY\s*\|/);
+  assert.match(step, /printenv PROXY_API_KEY \| \(/);
+  assert.match(step, /exec env -u PROXY_API_KEY -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_RUNTIME_TOKEN/);
+  assert.match(step, /-u NODE_OPTIONS NODE_OPTIONS=--disable-sigusr1/);
 });
 
 test(
@@ -119,15 +135,7 @@ setInterval(() => {}, 1000);
     );
     chmodSync(executable, 0o755);
 
-    const step = actionStep("Start Responses API proxy");
-    const marker = "      run: |\n";
-    const scriptStart = step.indexOf(marker);
-    assert.notEqual(scriptStart, -1, "missing proxy launcher script");
-    const script = step
-      .slice(scriptStart + marker.length)
-      .split("\n")
-      .map((line) => (line.startsWith("        ") ? line.slice(8) : line))
-      .join("\n");
+    const script = actionScript("Start Responses API proxy");
     const launcher = spawn("bash", ["-c", script], {
       env: {
         ...process.env,
@@ -190,13 +198,18 @@ setInterval(() => {}, 1000);
   }
 );
 
-test("Codex action and its descendants replace inherited Node options", () => {
-  const step = actionStep("Run codex exec");
-
-  assert.match(
-    step,
-    /exec env -u NODE_OPTIONS NODE_OPTIONS=--disable-sigusr1 node --disable-sigusr1 "\$ACTION_PATH\/dist\/main\.js" run-codex-exec/
-  );
+test("Codex launch scrubs job credentials and replaces Node options", { skip: process.platform === "win32" }, (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "codex-exec-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(path.join(dir, "node"), `#!/bin/bash
+    [[ -z "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" && -z "$ACTIONS_RUNTIME_TOKEN" && -z "$ACTIONS_ID_TOKEN_REQUEST_URL" ]] || exit 1
+    [[ "$NODE_OPTIONS" == --disable-sigusr1 && "$1" == --disable-sigusr1 && "$3" == run-codex-exec ]]
+  `, { mode: 0o755 });
+  const result = spawnSync("bash", ["-c", actionScript("Run codex exec")], {
+    encoding: "utf8",
+    env: { ...process.env, ...oidc, PATH: `${dir}:${process.env.PATH}`, NODE_OPTIONS: "--inspect" },
+  });
+  assert.equal(result.status, 0, result.stderr);
 });
 
 test(
