@@ -19,7 +19,7 @@ inputs:
     required: false
     default: ""
   responses-api-endpoint:
-    description: "Optional Responses API endpoint override, e.g. https://example.openai.azure.com/openai/v1/responses. Defaults to the proxy's built-in endpoint when empty."
+    description: "New proxies use the OpenAI endpoint by default. An override requires `openai-api-key`. Reuse keeps the original endpoint."
     required: false
     default: ""
   working-directory:
@@ -132,8 +132,13 @@ runs:
       shell: bash
       env:
         NEEDS_EXECVE: ${{ runner.os == 'Linux' && inputs['safety-strategy'] == 'drop-sudo' && (inputs.prompt != '' || inputs['prompt-file'] != '') }}
+        HAS_API_KEY: ${{ inputs['openai-api-key'] != '' }}
+        UPSTREAM_URL: ${{ inputs['responses-api-endpoint'] }}
       run: |
         fail() { echo "$1" >&2; exit 1; }
+        [[ -z "$UPSTREAM_URL" || "$HAS_API_KEY" == true ]] ||
+          fail "responses-api-endpoint requires openai-api-key."
+
         # Skip setup-node so its post step cannot run with the job's OIDC credentials.
         if [[ -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" && -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]]; then
           echo "setup-node=true" >> "$GITHUB_OUTPUT"
@@ -217,23 +222,23 @@ runs:
         echo "server_info_file=$server_info_file" >> "$GITHUB_OUTPUT"
 
     - name: Check Responses API proxy status
-      id: start_proxy
+      id: check_proxy
       if: ${{ inputs['openai-api-key'] != '' }}
       shell: bash
       env:
         SERVER_INFO_FILE: ${{ steps.derive_server_info.outputs.server_info_file }}
       run: |
         if [ -s "$SERVER_INFO_FILE" ]; then
-          echo "Responses API proxy already appears to be running (found $SERVER_INFO_FILE)."
-          echo "server_info_file_exists=true" >> "$GITHUB_OUTPUT"
-        else
-          echo "server_info_file_exists=false" >> "$GITHUB_OUTPUT"
+          echo "Found proxy server info for this run. Omit authentication inputs and responses-api-endpoint to reuse a running proxy." >&2
+          echo "If the proxy has stopped, start a fresh job or use a new codex-home." >&2
+          exit 1
         fi
 
     # Pass the credential on stdin. Use exec so the background shell
     # cannot retain it in its environment for the lifetime of the proxy.
     - name: Start Responses API proxy
-      if: ${{ inputs['openai-api-key'] != '' && steps.start_proxy.outputs.server_info_file_exists == 'false' }}
+      id: start_proxy
+      if: ${{ steps.check_proxy.outcome == 'success' }}
       env:
         SERVER_INFO_FILE: ${{ steps.derive_server_info.outputs.server_info_file }}
         PROXY_API_KEY: ${{ inputs['openai-api-key'] }}
@@ -256,7 +261,7 @@ runs:
         ) &
 
     - name: Wait for Responses API proxy
-      if: ${{ inputs['openai-api-key'] != '' && steps.start_proxy.outputs.server_info_file_exists == 'false' }}
+      if: ${{ steps.start_proxy.outcome == 'success' }}
       shell: bash
       env:
         SERVER_INFO_FILE: ${{ steps.derive_server_info.outputs.server_info_file }}
@@ -290,7 +295,7 @@ runs:
           node "$ACTION_PATH/dist/main.js" read-server-info "$SERVER_INFO_FILE"
 
     - name: Write Codex proxy config
-      if: ${{ inputs['openai-api-key'] != '' }}
+      if: ${{ steps.start_proxy.outcome == 'success' }}
       shell: bash
       env:
         ACTION_PATH: ${{ github.action_path }}

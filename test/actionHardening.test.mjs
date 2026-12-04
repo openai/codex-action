@@ -301,6 +301,7 @@ test("auth validation gates setup-node on job credentials, including proxy reuse
   writeFileSync(path.join(dir, "npm"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
   const env = {
     ...process.env, PATH: `${dir}:${process.env.PATH}`, GITHUB_OUTPUT: output,
+    HAS_API_KEY: "false", UPSTREAM_URL: "",
     ACTIONS_ID_TOKEN_REQUEST_TOKEN: "", ACTIONS_ID_TOKEN_REQUEST_URL: "",
   };
   assert.match(actionStep("Ensure Node.js available"), /steps.auth.outputs.setup-node == 'true'/);
@@ -308,6 +309,8 @@ test("auth validation gates setup-node on job credentials, including proxy reuse
   for (const [inputs, error] of [
     [{}, null],
     [{ ACTIONS_ID_TOKEN_REQUEST_TOKEN: oidc.ACTIONS_ID_TOKEN_REQUEST_TOKEN }, null],
+    [{ HAS_API_KEY: "true", UPSTREAM_URL: "https://azure.example" }, null],
+    [{ UPSTREAM_URL: "https://azure.example" }, "requires openai-api-key"],
   ]) {
     writeFileSync(output, "");
     const result = spawnSync("bash", ["-c", script], { encoding: "utf8", env: { ...env, ...inputs } });
@@ -335,4 +338,40 @@ test("auth validation gates setup-node on job credentials, including proxy reuse
   const incompatible = spawnSync("bash", ["-c", script], { encoding: "utf8", env: { ...env, ...oidc } });
   assert.equal(incompatible.status, 1);
   assert.match(incompatible.stderr, /Node\.js 24 is recommended/);
+});
+
+test("proxy startup honors the API endpoint and rejects explicit authentication on reuse", { skip: process.platform === "win32" }, (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "codex-proxy-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const server = path.join(dir, "server info.json");
+  const script = [actionScript("Check Responses API proxy status"), actionScript("Start Responses API proxy")].join("\n");
+  writeFileSync(path.join(dir, "codex-responses-api-proxy"), `#!/usr/bin/env node
+const fs = require("node:fs");
+const env = process.env;
+for (const name of ["PROXY_API_KEY", "ACTIONS_ID_TOKEN_REQUEST_TOKEN", "ACTIONS_RUNTIME_TOKEN"]) {
+  if (Object.hasOwn(env, name)) throw new Error("unexpected credential in environment");
+}
+const expected = "synthetic-key";
+if (fs.readFileSync(0, "utf8") !== expected + "\\n") throw new Error("incorrect stdin");
+if (env.NODE_OPTIONS !== "--disable-sigusr1") throw new Error("unsafe Node options");
+fs.writeFileSync(env.SERVER_INFO_FILE, JSON.stringify(process.argv.slice(2)));
+`, { mode: 0o755 });
+  const env = {
+    ...process.env, ...oidc, PATH: `${dir}:${process.env.PATH}`,
+    SERVER_INFO_FILE: server, UPSTREAM_URL: "", PROXY_API_KEY: "",
+    NODE_OPTIONS: "--require=/nonexistent-codex-action-preload.js",
+  };
+  function launch(overrides, error) {
+    const result = spawnSync("bash", ["-c", script], {
+      encoding: "utf8", env: { ...env, ...overrides }, timeout: 5000,
+    });
+    assert.equal(result.status, error ? 1 : 0, result.stderr);
+    assert.doesNotMatch(result.stdout + result.stderr, /synthetic-credential|synthetic-key/);
+    if (error) assert.match(result.stderr, error);
+  }
+  const api = { PROXY_API_KEY: "synthetic-key", UPSTREAM_URL: "https://azure.example" };
+  const baseArgs = ["--http-shutdown", "--server-info", server];
+  launch(api);
+  assert.deepEqual(JSON.parse(readFileSync(server)), [...baseArgs, "--upstream-url", api.UPSTREAM_URL]);
+  launch(api, /Omit authentication inputs.*responses-api-endpoint[\s\S]*fresh job or use a new codex-home/);
 });
