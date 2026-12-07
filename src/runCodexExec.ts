@@ -6,6 +6,7 @@ import os from "os";
 import { setOutput, warning } from "@actions/core";
 import { checkOutput } from "./checkOutput";
 import { captureLinuxRunnerCredentials } from "./linuxCredentials";
+import { TokenUsageReader } from "./tokenUsage";
 
 // Bound output draining after process exit: a descendant may retain the write ends.
 const OUTPUT_DRAIN_TIMEOUT_MS = 5_000;
@@ -45,16 +46,16 @@ case "$group_entry" in
     ;;
 esac
 
-"$node" "$action" drop-sudo --root-phase --user "$user" --group sudo --runner-credentials "$runner_credentials" </dev/null || exit $?
+"$node" "$action" drop-sudo --root-phase --user "$user" --group sudo --runner-credentials "$runner_credentials" </dev/null >&2 || exit $?
 # The root phase verifies socket access with the runner UID and nobody GID.
 # Group mode bits alone do not reflect the runner's named-user deny ACL.
 if /usr/bin/sudo -n -u "$user" -- /usr/bin/sudo -n true </dev/null 2>/dev/null; then
   echo "Expected sudo to be disabled, but sudo succeeded." >&2
   exit 1
 fi
-echo "Confirmed the standard sudo probe is disabled."
+echo "Confirmed the standard sudo probe is disabled." >&2
 
-echo "Launching Codex with no_new_privs and empty capability sets."
+echo "Launching Codex with no_new_privs and empty capability sets." >&2
 exec /usr/bin/setpriv \
   --reuid="$uid" \
   --regid="$nobody_gid" \
@@ -131,6 +132,7 @@ export async function runCodexExec({
   cd,
   extraArgs,
   explicitOutputFile,
+  emitTokenUsage,
   outputSchema,
   model,
   effort,
@@ -144,6 +146,7 @@ export async function runCodexExec({
   cd: string;
   extraArgs: Array<string>;
   explicitOutputFile: string | null;
+  emitTokenUsage: boolean;
   outputSchema: OutputSchemaSource | null;
   model: string | null;
   effort: string | null;
@@ -300,6 +303,13 @@ export async function runCodexExec({
     command.push("--config", `model_reasoning_effort="${effort}"`);
   }
 
+  if (emitTokenUsage) {
+    const optionBoundary = extraArgs.indexOf("--");
+    const options = optionBoundary === -1 ? extraArgs : extraArgs.slice(0, optionBoundary);
+    if (!options.includes("--json") && !options.includes("--experimental-json")) {
+      command.push("--json");
+    }
+  }
   command.push(...extraArgs);
 
   switch (permissionSelection.type) {
@@ -322,6 +332,8 @@ export async function runCodexExec({
     // the markers so no buffered stderr can arrive after commands are resumed.
     const stopToken = randomUUID();
     let outputDrainTimedOut = false;
+    let stdoutFullyRead = false;
+    const tokenUsage = emitTokenUsage ? new TokenUsageReader() : undefined;
     process.stdout.write(`::stop-commands::${stopToken}\n`);
     try {
       console.log(
@@ -335,7 +347,11 @@ export async function runCodexExec({
           // Descendants must not inherit the runner's log transport directly.
           stdio: ["pipe", "pipe", "pipe"],
         });
-        child.stdout.pipe(process.stdout, { end: false });
+        if (tokenUsage) {
+          child.stdout.on("data", (chunk: Buffer) => tokenUsage.write(chunk));
+        } else {
+          child.stdout.pipe(process.stdout, { end: false });
+        }
         child.stderr.pipe(process.stdout, { end: false });
         let stdinError: Error | undefined;
         child.stdin.on("error", (error) => {
@@ -367,6 +383,8 @@ export async function runCodexExec({
         });
 
         child.once("close", (code, signal) => {
+          // A descendant can hold stderr open after stdout has delivered every event.
+          stdoutFullyRead = child.stdout.readableEnded;
           closeOutputStreams();
           if (code !== 0) {
             reject(
@@ -392,7 +410,7 @@ export async function runCodexExec({
         );
       }
     }
-    await finalizeExecution(outputFile, runAsUser);
+    await finalizeExecution(outputFile, runAsUser, tokenUsage, stdoutFullyRead);
   } finally {
     await cleanupOutputSchema(resolvedOutputSchema);
   }
@@ -400,9 +418,15 @@ export async function runCodexExec({
 
 async function finalizeExecution(
   outputFile: OutputFile,
-  runAsUser: string | null
+  runAsUser: string | null,
+  tokenUsage: TokenUsageReader | undefined,
+  stdoutFullyRead: boolean
 ): Promise<void> {
   try {
+    if (tokenUsage && !stdoutFullyRead) {
+      throw new Error("Codex token usage unavailable: stdout did not drain.");
+    }
+    const usage = tokenUsage?.finish();
     let lastMessage: string;
     if (runAsUser == null) {
       lastMessage = await readFile(outputFile.file, "utf8");
@@ -416,6 +440,7 @@ async function finalizeExecution(
       ]);
     }
     setOutput("final-message", lastMessage);
+    if (usage) setOutput("token-usage", usage);
   } finally {
     await cleanupTempOutput(outputFile, runAsUser);
   }
