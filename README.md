@@ -2,7 +2,7 @@
 
 Run [Codex](https://github.com/openai/codex#codex-exec) from a GitHub Actions workflow while keeping tight control over the privileges available to Codex. This action handles installing the Codex CLI and configuring it with a secure proxy to the [Responses API](https://platform.openai.com/docs/api-reference/responses).
 
-Users must provide an API key for their chosen provider (for example, [`OPENAI_API_KEY`](https://platform.openai.com/api-keys) or `AZURE_OPENAI_API_KEY` [if using Azure for OpenAI models](#azure)) as a [GitHub Actions secret](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets) to use this action.
+Authenticate with an API key for your chosen provider (for example, [`OPENAI_API_KEY`](https://platform.openai.com/api-keys) or `AZURE_OPENAI_API_KEY` [if using Azure for OpenAI models](#azure)), stored as a [GitHub Actions secret](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets). For OpenAI, you can also use [GitHub Actions OIDC](#github-actions-oidc) without storing an API key.
 
 ## Example: Create Your Own Pull Request Bot
 
@@ -96,20 +96,68 @@ jobs:
             });
 ```
 
+## GitHub Actions OIDC
+
+Map your repository and trusted ref or workflow to an OpenAI service account
+using the [federation setup guide](https://developers.openai.com/api/docs/guides/workload-identity-federation/github-actions).
+Grant `id-token: write` only to the Codex job.
+
+Replace `OIDC_ACTION_SHA` below with the full commit SHA of a reviewed action
+revision that supports `github-oidc`. Releases through `v1.14` lack this input.
+`codex-version` pins the CLI and proxy to the same release, independently of
+the action SHA. Choose a release with `--github-oidc` support, such as `0.172.0`.
+
+```yaml
+jobs:
+  codex:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: openai/codex-action@OIDC_ACTION_SHA
+        with:
+          github-oidc: "true"
+          identity-provider-id: ${{ vars.OPENAI_IDENTITY_PROVIDER_ID }}
+          service-account-id: ${{ vars.OPENAI_SERVICE_ACCOUNT_ID }}
+          permission-profile: ":read-only"
+          prompt: "Summarize the project."
+```
+
+Jobs with OIDC permissions use the runner's Node.js and npm. Node.js 24 is
+recommended. Node must support `--disable-sigusr1`. Launching Codex with
+`drop-sudo` on Linux also requires `process.execve()`.
+
+To run Codex, supply exactly one of `prompt` or `prompt-file`. Omit both for
+setup only. On Linux, `drop-sudo` removes sudo during setup, so the action
+cannot launch Codex with `drop-sudo` in a later step. Running `codex` directly
+in a later step bypasses the action's credential filtering.
+
+Automatic post steps can request OIDC tokens even if Codex is the last workflow
+step. Keep the files those steps load outside Codex's writable paths. See
+[OIDC credential scope](./docs/security.md#github-oidc-credential-scope).
+
 ## Inputs
 
 | Name                     | Description                                                                                                                                    | Default     |
 | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
 | `openai-api-key`         | Secret used to start the Responses API proxy when you are using OpenAI (default). Store it in `secrets`.                                       | `""`        |
-| `responses-api-endpoint` | Optional Responses API endpoint override, e.g. `https://example.openai.azure.com/openai/v1/responses`. Leave empty to use the proxy's default. | `""`        |
-| `prompt`                 | Inline prompt text. Provide this or `prompt-file`.                                                                                             | `""`        |
-| `prompt-file`            | Path (relative to the repository root) of a file that contains the prompt. Provide this or `prompt`.                                           | `""`        |
+| `github-oidc`            | Use OIDC. Requires `id-token: write`, `identity-provider-id`, and `service-account-id`. Incompatible with API keys and endpoint overrides.     | `false`     |
+| `oidc-audience`          | Audience registered on the OpenAI workload identity provider. Must match exactly.                                                              | `https://api.openai.com` |
+| `identity-provider-id`   | OpenAI workload identity provider ID. Requires `github-oidc: "true"`.                                                                          | `""`        |
+| `service-account-id`     | OpenAI service account selected by the identity mapping. Requires `github-oidc: "true"`.                                                       | `""`        |
+| `responses-api-endpoint` | New proxies use the OpenAI endpoint by default. An override requires `openai-api-key`. Reuse keeps the original endpoint.                      | `""`        |
+| `prompt`                 | Inline prompt. To run Codex, supply exactly one of `prompt` or `prompt-file`. Omit both for setup only.                                        | `""`        |
+| `prompt-file`            | Prompt file path relative to the repository root. Mutually exclusive with `prompt`. Omit both for setup only.                                  | `""`        |
 | `output-file`            | File where the final Codex message is written. Leave empty to skip writing a file.                                                             | `""`        |
 | `run-manifest-file`      | Optional new JSON manifest filename at the GitHub workspace root, for example `codex-run.json`.                                                | `""`        |
 | `working-directory`      | Directory passed to `codex exec --cd`. Defaults to the repository root.                                                                        | `""`        |
 | `sandbox`                | Legacy sandbox mode. Prefer `permission-profile: ":workspace"` for new workflows. Mutually exclusive with `permission-profile`.               | `""`        |
 | `permission-profile`     | Built-in or configured [Codex permission profile](https://developers.openai.com/codex/permissions) selected through `default_permissions`.      | `""`        |
-| `codex-version`          | Version of `@openai/codex` to install.                                                                                                         | `""`        |
+| `codex-version`          | Version to install for both `@openai/codex` and `@openai/codex-responses-api-proxy`.                                                           | `""`        |
 | `codex-args`             | Extra arguments forwarded to `codex exec`. Accepts JSON arrays (`["--flag", "value"]`) or shell-style strings.                                 | `""`        |
 | `output-schema`          | Inline schema contents written to a temp file and passed to `codex exec --output-schema`. Mutually exclusive with `output-schema-file`.        | `""`        |
 | `output-schema-file`     | Schema file forwarded to `codex exec --output-schema`. Leave empty to skip passing the option.                                                 | `""`        |
