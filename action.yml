@@ -3,11 +3,11 @@ description: "Run `codex exec` with a prompt."
 author: "OpenAI"
 inputs:
   prompt:
-    description: "Prompt to pass to Codex. `prompt` or `prompt-file` must be provided."
+    description: "Inline prompt. To run Codex, supply exactly one of `prompt` or `prompt-file`. Omit both for setup only."
     required: false
     default: ""
   prompt-file:
-    description: "Path to file that contains the prompt to pass to Codex. `prompt` or `prompt-file` must be provided."
+    description: "Prompt file path relative to the repository root. Mutually exclusive with `prompt`. Omit both for setup only."
     required: false
     default: ""
   output-file:
@@ -57,7 +57,7 @@ inputs:
     required: false
     default: ""
   codex-version:
-    description: "Version of `@openai/codex` to install."
+    description: "Version to install for both `@openai/codex` and `@openai/codex-responses-api-proxy`."
     required: false
     default: ""
   codex-args:
