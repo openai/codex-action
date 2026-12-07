@@ -19,6 +19,10 @@ const actionPath = fileURLToPath(new URL("../action.yml", import.meta.url));
 const action = readFileSync(actionPath, "utf8");
 
 const oidc = {
+  GITHUB_OIDC: "true",
+  OIDC_AUDIENCE: "https://api.openai.com",
+  IDENTITY_PROVIDER_ID: "idp-test",
+  SERVICE_ACCOUNT_ID: "acct-test",
   ACTIONS_ID_TOKEN_REQUEST_URL: "https://example.test/oidc?job=1&audience=old",
   ACTIONS_ID_TOKEN_REQUEST_TOKEN: "synthetic-credential",
   ACTIONS_RUNTIME_TOKEN: "synthetic-credential",
@@ -48,7 +52,7 @@ function actionScript(name) {
 test("Responses proxy replaces inherited Node options without exposing its API key", () => {
   const step = actionStep("Start Responses API proxy");
 
-  assert.match(step, /printenv PROXY_API_KEY \| \(/);
+  assert.match(step, /printenv "\$credential_env" \| \(/);
   assert.match(step, /exec env -u PROXY_API_KEY -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_RUNTIME_TOKEN/);
   assert.match(step, /-u NODE_OPTIONS NODE_OPTIONS=--disable-sigusr1/);
 });
@@ -142,6 +146,7 @@ setInterval(() => {}, 1000);
         ...process.env,
         NODE_OPTIONS: "--require=/nonexistent-codex-action-preload.js",
         PATH: `${directory}${path.delimiter}${process.env.PATH ?? ""}`,
+        GITHUB_OIDC: "false",
         PROXY_API_KEY: secret,
         PROXY_READY_FILE: readyPath,
         SERVER_INFO_FILE: path.join(directory, "server-info.json"),
@@ -281,7 +286,7 @@ child.once("exit", (code) => { process.exitCode = code ?? 1; });`;
 );
 
 test("defers Linux sudo cleanup to the protected Codex launcher", () => {
-  const expected = `\${{ inputs['safety-strategy'] == 'drop-sudo' && (inputs['openai-api-key'] != '' || inputs.prompt != '' || inputs['prompt-file'] != '') && (runner.os != 'Linux' || (inputs.prompt == '' && inputs['prompt-file'] == '')) }}`;
+  const expected = `\${{ inputs['safety-strategy'] == 'drop-sudo' && (inputs['openai-api-key'] != '' || inputs['github-oidc'] == 'true' || inputs.prompt != '' || inputs['prompt-file'] != '') && (runner.os != 'Linux' || (inputs.prompt == '' && inputs['prompt-file'] == '')) }}`;
 
   for (const name of [
     "Drop sudo privilege, if appropriate",
@@ -302,7 +307,8 @@ test("auth validation gates setup-node on job credentials, including proxy reuse
   writeFileSync(path.join(dir, "npm"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
   const env = {
     ...process.env, PATH: `${dir}:${process.env.PATH}`, GITHUB_OUTPUT: output,
-    HAS_API_KEY: "false", UPSTREAM_URL: "",
+    HAS_API_KEY: "false", UPSTREAM_URL: "", GITHUB_OIDC: "false",
+    IDENTITY_PROVIDER_ID: "", SERVICE_ACCOUNT_ID: "",
     ACTIONS_ID_TOKEN_REQUEST_TOKEN: "", ACTIONS_ID_TOKEN_REQUEST_URL: "",
   };
   assert.match(actionStep("Ensure Node.js available"), /steps.auth.outputs.setup-node == 'true'/);
@@ -312,6 +318,17 @@ test("auth validation gates setup-node on job credentials, including proxy reuse
     [{ ACTIONS_ID_TOKEN_REQUEST_TOKEN: oidc.ACTIONS_ID_TOKEN_REQUEST_TOKEN }, null],
     [{ HAS_API_KEY: "true", UPSTREAM_URL: "https://azure.example" }, null],
     [{ UPSTREAM_URL: "https://azure.example" }, "requires openai-api-key"],
+    [oidc, null],
+    [{ ...oidc, HAS_API_KEY: "true" }, "cannot be combined"],
+    [{ ...oidc, UPSTREAM_URL: "https://azure.example" }, "cannot be combined"],
+    [{ ...oidc, IDENTITY_PROVIDER_ID: "" }, "requires oidc-audience"],
+    [{ ...oidc, SERVICE_ACCOUNT_ID: "" }, "requires oidc-audience"],
+    [{ ...oidc, OIDC_AUDIENCE: "" }, "requires oidc-audience"],
+    [{ ...oidc, ACTIONS_ID_TOKEN_REQUEST_TOKEN: "" }, "id-token: write"],
+    [{ ...oidc, ACTIONS_ID_TOKEN_REQUEST_URL: "" }, "id-token: write"],
+    [{ IDENTITY_PROVIDER_ID: "idp-test" }, "require github-oidc"],
+    [{ SERVICE_ACCOUNT_ID: "acct-test" }, "require github-oidc"],
+    [{ GITHUB_OIDC: "maybe" }, "must be 'true' or 'false'"],
   ]) {
     writeFileSync(output, "");
     const result = spawnSync("bash", ["-c", script], { encoding: "utf8", env: { ...env, ...inputs } });
@@ -341,7 +358,7 @@ test("auth validation gates setup-node on job credentials, including proxy reuse
   assert.match(incompatible.stderr, /Node\.js 24 is recommended/);
 });
 
-test("proxy startup honors the API endpoint, rejects reuse and reports failures", { skip: process.platform === "win32" }, (t) => {
+test("proxy startup selects the credential, rejects reuse and reports exchange errors", { skip: process.platform === "win32" }, (t) => {
   const dir = mkdtempSync(path.join(tmpdir(), "codex-proxy-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const server = path.join(dir, "server info.json");
@@ -352,7 +369,11 @@ const env = process.env;
 for (const name of ["PROXY_API_KEY", "ACTIONS_ID_TOKEN_REQUEST_TOKEN", "ACTIONS_RUNTIME_TOKEN"]) {
   if (Object.hasOwn(env, name)) throw new Error("unexpected credential in environment");
 }
-const expected = "synthetic-key";
+if (process.argv.includes("--help")) {
+  console.log(env.OLD_PROXY ? "usage: proxy" : "usage: proxy --github-oidc");
+  process.exit(0);
+}
+const expected = env.GITHUB_OIDC === "true" ? "synthetic-credential" : "synthetic-key";
 if (fs.readFileSync(0, "utf8") !== expected + "\\n") throw new Error("incorrect stdin");
 if (env.NODE_OPTIONS !== "--disable-sigusr1") throw new Error("unsafe Node options");
 if (env.FAIL_EXCHANGE) {
@@ -374,10 +395,19 @@ fs.writeFileSync(env.SERVER_INFO_FILE, JSON.stringify(process.argv.slice(2)));
     assert.doesNotMatch(result.stdout + result.stderr, /synthetic-credential|synthetic-key/);
     if (error) assert.match(result.stderr, error);
   }
-  const api = { PROXY_API_KEY: "synthetic-key", UPSTREAM_URL: "https://azure.example" };
+  const api = { GITHUB_OIDC: "false", PROXY_API_KEY: "synthetic-key", UPSTREAM_URL: "https://azure.example" };
   const baseArgs = ["--http-shutdown", "--server-info", server];
-  launch({ ...api, FAIL_EXCHANGE: "1" }, /token exchange failed \(HTTP 403\)[\s\S]*exit code 42/);
-  launch(api);
-  assert.deepEqual(JSON.parse(readFileSync(server)), [...baseArgs, "--upstream-url", api.UPSTREAM_URL]);
+  launch({ OLD_PROXY: "1" }, /does not support GitHub OIDC/);
+  launch({ FAIL_EXCHANGE: "1" }, /token exchange failed \(HTTP 403\)[\s\S]*exit code 42/);
+  launch({});
+  assert.deepEqual(JSON.parse(readFileSync(server)), [
+    ...baseArgs, "--github-oidc", "--oidc-audience", oidc.OIDC_AUDIENCE,
+    "--identity-provider-id", oidc.IDENTITY_PROVIDER_ID, "--service-account-id", oidc.SERVICE_ACCOUNT_ID,
+    "--github-oidc-request-url", oidc.ACTIONS_ID_TOKEN_REQUEST_URL,
+  ]);
+  launch({}, /Omit authentication inputs/);
   launch(api, /Omit authentication inputs.*responses-api-endpoint[\s\S]*fresh job or use a new codex-home/);
+  rmSync(server);
+  launch({ ...api, OLD_PROXY: "1" });
+  assert.deepEqual(JSON.parse(readFileSync(server)), [...baseArgs, "--upstream-url", api.UPSTREAM_URL]);
 });
