@@ -141,6 +141,12 @@ export async function main() {
       "Additional args to pass through to `codex exec` as JSON array or shell string.",
       parseExtraArgs
     )
+    .option(
+      "--emit-token-usage <boolean>",
+      "Publish validated token usage from this Codex invocation.",
+      parseBoolean,
+      false
+    )
     .requiredOption(
       "--output-file <FILE>",
       "Path where the final message from `codex exec` will be written."
@@ -180,6 +186,7 @@ export async function main() {
         cd: string;
         extraArgs: Array<string>;
         outputFile: string;
+        emitTokenUsage: boolean;
         outputSchemaFile: string;
         outputSchema: string;
         sandbox: string;
@@ -193,6 +200,7 @@ export async function main() {
           prompt,
           promptFile,
           outputFile,
+          emitTokenUsage,
           codexHome,
           cd,
           extraArgs,
@@ -258,6 +266,7 @@ export async function main() {
           cd,
           extraArgs,
           explicitOutputFile: emptyAsNull(outputFile),
+          emitTokenUsage,
           outputSchema: outputSchemaSource,
           sandbox: toOptionalSandboxMode(sandbox),
           permissionProfile: emptyAsNull(permissionProfile),
