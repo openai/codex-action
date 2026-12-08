@@ -182,11 +182,13 @@ See [Protecting your `OPENAI_API_KEY`](./docs/security.md#protecting-your-openai
 
 ### A variable is missing from a command run by Codex
 
-A workflow step's `env:` sets the Action's environment. On Linux, the default
-`drop-sudo` strategy passes that environment to the Codex CLI after dropping
-privileges and removing shell startup and `sudo` bookkeeping variables. Codex
-builds a separate environment for the commands it runs using its shell
-environment policy, so a variable the CLI receives can be absent from a command.
+A workflow step's `env:` sets the Action's environment. Before launching Codex,
+the Action removes GitHub's OIDC request variables and the Actions runtime token.
+On Linux, the default `drop-sudo` strategy passes the filtered environment to
+the Codex CLI after dropping privileges and removing shell startup and `sudo`
+bookkeeping variables. Codex builds a separate environment for the commands it
+runs using its shell environment policy, so a variable the CLI receives can be
+absent from a command.
 
 When troubleshooting, use a non-secret marker and check only for its presence.
 Record the Action revision, `codex-version`, and `safety-strategy`. Protected
