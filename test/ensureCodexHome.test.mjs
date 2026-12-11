@@ -195,3 +195,55 @@ test("fails clearly when an unprivileged run has no GitHub run id", () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test("home preparation uses the restricted Node launch environment", {
+  skip: process.platform === "win32",
+}, () => {
+  const root = mkdtempSync(path.join(tmpdir(), "codex-home-launch-test-"));
+  try {
+    const actionRoot = fileURLToPath(new URL("../", import.meta.url));
+    const action = readFileSync(path.join(actionRoot, "action.yml"), "utf8");
+    const marker = "    - name: Ensure Codex home exists\n";
+    const start = action.indexOf(marker);
+    assert.notEqual(start, -1);
+    const end = action.indexOf("\n    - name: ", start + marker.length);
+    const step = action.slice(start, end);
+    const body = step.slice(step.indexOf("      run: |\n") + "      run: |\n".length)
+      .split("\n").filter((line) => line.startsWith("        "))
+      .map((line) => line.slice(8)).join("\n");
+    const fakeBin = path.join(root, "bin");
+    mkdirSync(fakeBin);
+    const node = path.join(fakeBin, "node");
+    writeFileSync(node, [
+      "#!/bin/bash",
+      '[[ -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN+x}" && -z "${ACTIONS_RUNTIME_TOKEN+x}" && -z "${ACTIONS_ID_TOKEN_REQUEST_URL+x}" ]] || exit 11',
+      '[[ "$NODE_OPTIONS" == --disable-sigusr1 && "$1" == --disable-sigusr1 ]] || exit 12',
+      'exec "' + process.execPath + '" "$@"',
+      "",
+    ].join("\n"), { mode: 0o755 });
+    const home = path.join(root, "custom home");
+    const env = {
+      ...process.env,
+      PATH: fakeBin + path.delimiter + process.env.PATH,
+      ACTION_PATH: actionRoot,
+      CODEX_HOME: home,
+      SAFETY_STRATEGY: "read-only",
+      CODEX_USER: "",
+      ACTIONS_ID_TOKEN_REQUEST_TOKEN: "synthetic-token",
+      ACTIONS_RUNTIME_TOKEN: "synthetic-token",
+      ACTIONS_ID_TOKEN_REQUEST_URL: "https://example.invalid/token",
+      NODE_OPTIONS: "--require=/nonexistent-home-helper-preload.js",
+    };
+    const missing = spawnSync("bash", ["-e", "-c", body], { env, encoding: "utf8" });
+    assert.equal(missing.status, 0, missing.stderr);
+    assert.ok(existsSync(home));
+    const config = path.join(home, "config.toml");
+    writeFileSync(config, 'fixture = true\n', { mode: 0o600 });
+    const existing = spawnSync("bash", ["-e", "-c", body], { env, encoding: "utf8" });
+    assert.equal(existing.status, 0, existing.stderr);
+    assert.equal(readFileSync(config, "utf8"), 'fixture = true\n');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
