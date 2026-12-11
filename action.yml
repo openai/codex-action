@@ -246,6 +246,20 @@ runs:
           --codex-user "$CODEX_USER" \
           --github-run-id "$CODEX_RUN_ID"
 
+    - name: Ensure Codex home exists
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        CODEX_HOME: ${{ steps.resolve_home.outputs.codex-home }}
+        SAFETY_STRATEGY: ${{ inputs['safety-strategy'] }}
+        CODEX_USER: ${{ inputs['codex-user'] }}
+      run: |
+        exec env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_RUNTIME_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
+          -u NODE_OPTIONS NODE_OPTIONS=--disable-sigusr1 node --disable-sigusr1 "$ACTION_PATH/scripts/ensureCodexHome.mjs" \
+          "$CODEX_HOME" \
+          "$SAFETY_STRATEGY" \
+          "$CODEX_USER"
+
     - name: Determine server info path
       id: derive_server_info
       shell: bash
