@@ -32,6 +32,7 @@ model_provider = "${MODEL_PROVIDER}"
 name = "Codex Action Responses Proxy"
 base_url = "http://127.0.0.1:${port}/v1"
 wire_api = "responses"
+capabilities.cyber_access_programs = true
 `;
 
   // Prepend model_provider at the very top.

@@ -503,6 +503,8 @@ test("preserves shell-style safe options and benign configuration overrides", ()
 
 test("preserves compatible feature flags and benign protected config overrides", () => {
   const extraArgs = [
+    "--cyber-access-program",
+    "daybreak_blue",
     "--enable",
     "use_legacy_landlock",
     "--search",
