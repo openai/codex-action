@@ -129,9 +129,11 @@ jobs:
 
 To request Daybreak Blue for a turn, add
 `codex-args: '["--cyber-access-program", "daybreak_blue"]'` under `with`.
-The API checks the service account's access. This requires a CLI release that
-forwards the selection when the proxy handles authentication. CLI `0.172.0`
-accepts the flag but omits the selection from the request.
+The action declares Cyber program support only when `responses-api-endpoint`
+is unset or empty. The API checks the service account's access.
+Choose a CLI release that forwards the selection when the proxy handles
+authentication. CLI `0.172.0` accepts the flag but omits the selection from
+the request.
 
 Jobs with OIDC permissions use the runner's Node.js and npm. Node.js 24 is
 recommended. Node must support `--disable-sigusr1`. Launching Codex with

@@ -81,6 +81,12 @@ export async function main() {
     )
     .requiredOption("--codex-home <DIRECTORY>", "Path to Codex home directory")
     .requiredOption("--port <port>", "Proxy server port", parseIntStrict)
+    .option(
+      "--use-default-endpoint <boolean>",
+      "Whether the proxy uses the default OpenAI Responses endpoint.",
+      parseBoolean,
+      true
+    )
     .requiredOption(
       "--safety-strategy <strategy>",
       "Safety strategy to use. One of 'drop-sudo', 'read-only', 'unprivileged-user', or 'unsafe'."
@@ -89,10 +95,16 @@ export async function main() {
       async (options: {
         codexHome: string;
         port: number;
+        useDefaultEndpoint: boolean;
         safetyStrategy: string;
       }) => {
         const safetyStrategy = toSafetyStrategy(options.safetyStrategy);
-        await writeProxyConfig(options.codexHome, options.port, safetyStrategy);
+        await writeProxyConfig(
+          options.codexHome,
+          options.port,
+          safetyStrategy,
+          options.useDefaultEndpoint
+        );
       }
     );
 
