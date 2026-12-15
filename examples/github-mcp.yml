@@ -4,13 +4,15 @@ on:
 
 permissions:
   contents: read
-  pull-requests: write
+  pull-requests: read
 
 jobs:
   run-codex-with-github-mcp:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       - name: Configure GitHub MCP
         shell: bash
@@ -33,6 +35,5 @@ jobs:
           openai-api-key: ${{ secrets.OPENAI_API_KEY }}
           codex-home: ${{ runner.temp }}/codex-home
           prompt: |
-            Inspect this repository and use the GitHub MCP tools when GitHub
-            context is useful. Do not make GitHub changes unless the task
-            explicitly requires them.
+            Use the GitHub MCP tools to list the open pull requests in
+            ${{ github.repository }} and summarise their changes.

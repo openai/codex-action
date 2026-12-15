@@ -1,6 +1,6 @@
 # Using the GitHub MCP server
 
-`codex-action` can use MCP servers configured in the selected Codex home. For GitHub automation, the simplest setup is GitHub's remote MCP server together with a GitHub token exposed only to the Codex step.
+`codex-action` can use MCP servers configured in the selected Codex home. For GitHub automation, the simplest setup is GitHub's remote MCP server together with a GitHub token passed to the Codex step.
 
 The OpenAI API key and the GitHub token serve different purposes:
 
@@ -9,7 +9,9 @@ The OpenAI API key and the GitHub token serve different purposes:
 
 ## Example
 
-The workflow below gives the MCP server read access to repository contents and write access to pull requests. Narrow the `permissions` block further when the task does not need to write to GitHub.
+Use this example for trusted pull requests from the same repository. It skips forks because [fork pull requests](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request) normally receive a read-only token and no repository secrets. The action also [checks the triggering user's write access](security.md#limiting-who-can-run-your-workflow).
+
+The job grants `pull-requests: write` so Codex can post review comments. For an inspection-only task, use `pull-requests: read` as in the [manual workflow](../examples/github-mcp.yml).
 
 ```yaml
 name: Codex review with GitHub MCP
@@ -23,9 +25,12 @@ permissions:
 
 jobs:
   review:
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       - name: Configure GitHub MCP
         shell: bash
@@ -48,8 +53,9 @@ jobs:
           openai-api-key: ${{ secrets.OPENAI_API_KEY }}
           codex-home: ${{ runner.temp }}/codex-home
           prompt: |
-            Review this pull request. Use the GitHub MCP tools when you need
-            repository or pull-request context.
+            Review PR #${{ github.event.pull_request.number }} in ${{ github.repository }}.
+            Use the GitHub MCP tools to post a review comment only if you find
+            a concrete issue in the changed lines.
 ```
 
 The action preserves the caller's existing `config.toml` when it adds its own Responses proxy configuration, so the MCP server entry remains available to `codex exec`.
