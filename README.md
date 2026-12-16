@@ -254,6 +254,26 @@ with mode `0600`; Windows access follows the workspace ACL. The file is written 
 Codex finishes, including when Codex fails. It records timestamps,
 duration, success or failure, prompt source type, requested safety strategy,
 requested legacy sandbox selection, and a valid GitHub event SHA when available.
+
+The stable contract header and status fields include:
+
+```json
+{
+  "documentType": "codex-action.run-manifest",
+  "schemaVersion": 1,
+  "outcome": "succeeded",
+  "requestedSafetyStrategy": "drop-sudo",
+  "requestedLegacySandbox": null
+}
+```
+
+`outcome` is exactly `"succeeded"` or `"failed"`.
+`requestedSafetyStrategy` records one of `"drop-sudo"`, `"read-only"`,
+`"unprivileged-user"`, or `"unsafe"`. `requestedLegacySandbox` records
+`"read-only"`, `"workspace-write"`, `"danger-full-access"`, or `null`.
+These fields describe requested configuration; they do not independently
+prove that a particular runtime restriction or isolation boundary was effective.
+
 The event SHA is not a verified hash of the checked-out working tree. The manifest
 contains no prompt, child logs,
 final message, environment variables, or credentials. A failed Action step may not expose
