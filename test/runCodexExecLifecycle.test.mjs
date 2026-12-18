@@ -34,7 +34,10 @@ if (process.argv[1] === "true") {
 setTimeout(() => process.exit(0), 15000);
 `;
 
-async function runFixture(body, { timeoutMs = 8000, missingInterpreter = false } = {}) {
+async function runFixture(
+  body,
+  { timeoutMs = 8000, missingInterpreter = false, emitTokenUsage = false } = {},
+) {
   const dir = mkdtempSync(path.join(tmpdir(), "codex-action-lifecycle-"));
   const outputPath = path.join(dir, "output.txt");
   const githubOutputPath = path.join(dir, "github-output.txt");
@@ -59,11 +62,11 @@ process.stdin.resume();
 await new Promise((resolve) => process.stdin.on("end", resolve));
 const args = process.argv.slice(2);
 writeFileSync(args[args.indexOf("--output-last-message") + 1], ${JSON.stringify(finalMessage)});
-console.log("fixture stdout");
+if (${!emitTokenUsage}) console.log("fixture stdout");
 console.error("fixture stderr");
-function retainPipes(emit) {
+function retainPipes(emit, inheritStdout = true) {
   const descendant = spawn(process.execPath, ["-e", ${JSON.stringify(descendantScript)}, String(emit), ${JSON.stringify(cleanupPath)}, ${JSON.stringify(descendantStoppedPath)}], {
-    stdio: ["ignore", "inherit", "inherit"],
+    stdio: ["ignore", inheritStdout ? "inherit" : "ignore", "inherit"],
   });
   writeFileSync(${JSON.stringify(descendantStartedPath)}, "");
   descendant.unref();
@@ -94,6 +97,7 @@ ${body}\n`,
         "--cd", dir,
         "--extra-args", "",
         "--output-file", outputPath,
+        "--emit-token-usage", String(emitTokenUsage),
         "--output-schema-file", "",
         "--output-schema", "",
         "--sandbox", "",
@@ -301,4 +305,33 @@ test("reports a spawn error without publishing a final message", posixOnly, asyn
   assert.equal(result.output, null);
   assert.equal(result.githubOutput, "");
   assertProtectedLogs(result);
+});
+
+test("rejects usage when a descendant prevents stdout from fully draining", posixOnly, async () => {
+  const result = await runFixture(`
+    console.log(JSON.stringify({
+      type: "turn.completed",
+      usage: { input_tokens: 10, cached_input_tokens: 0, output_tokens: 2, reasoning_output_tokens: 0 },
+    }));
+    retainPipes(false);
+  `, { emitTokenUsage: true });
+  assert.equal(result.timedOut, false);
+  assert.equal(result.code, 1);
+  assert.match(result.stdout + result.stderr, /token usage unavailable: stdout did not drain/);
+  assert.equal(result.githubOutput, "");
+});
+
+test("publishes complete usage when only stderr remains open", posixOnly, async () => {
+  const usage = { input_tokens: 10, cached_input_tokens: 0, output_tokens: 2, reasoning_output_tokens: 0 };
+  const result = await runFixture(`
+    console.log(JSON.stringify({ type: "turn.completed", usage: ${JSON.stringify(usage)} }));
+    retainPipes(false, false);
+  `, { emitTokenUsage: true });
+  assert.equal(result.timedOut, false);
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stdout, /output streams remained open/);
+  assert.match(result.githubOutput, /fixture final message/);
+  const output = result.githubOutput.match(/^token-usage<<([^\r\n]+)\r?\n([^\r\n]+)\r?\n\1$/m);
+  assert.ok(output, "expected a token-usage GitHub output");
+  assert.deepEqual(JSON.parse(output[2]), usage);
 });

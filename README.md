@@ -153,6 +153,7 @@ step. Keep the files those steps load outside Codex's writable paths. See
 | `prompt`                 | Inline prompt. To run Codex, supply exactly one of `prompt` or `prompt-file`. Omit both for setup only.                                        | `""`        |
 | `prompt-file`            | Prompt file path relative to the repository root. Mutually exclusive with `prompt`. Omit both for setup only.                                  | `""`        |
 | `output-file`            | File where the final Codex message is written. Leave empty to skip writing a file.                                                             | `""`        |
+| `emit-token-usage`       | Publish validated token counts from the same Codex invocation as the `token-usage` JSON output.                                              | `false`     |
 | `working-directory`      | Directory passed to `codex exec --cd`. Defaults to the repository root.                                                                        | `""`        |
 | `sandbox`                | Legacy sandbox mode. Prefer `permission-profile: ":workspace"` for new workflows. Mutually exclusive with `permission-profile`.               | `""`        |
 | `permission-profile`     | Built-in or configured [Codex permission profile](https://developers.openai.com/codex/permissions) selected through `default_permissions`.      | `""`        |
@@ -168,6 +169,28 @@ step. Keep the files those steps load outside Codex's writable paths. See
 | `allow-users`            | List of GitHub usernames who can trigger the action in addition to those who have write access to the repo.                                    | `""`        |
 | `allow-bots`             | Allow runs triggered by trusted GitHub bot accounts (`github-actions[bot]`) to bypass the write-access check.                                  | `false`     |
 | `allow-bot-users`        | List of GitHub bot usernames that can bypass the write-access check. `*` is not supported; list trusted bots explicitly.                       | `""`        |
+
+## Token usage output
+
+Set `emit-token-usage: "true"` to add the `token-usage` step output. The action reads
+machine-readable stdout from the same Codex process. It does not forward raw JSONL
+to the workflow log. Child stderr remains in the log, and `final-message` keeps
+its existing behavior on success. The output contains four nonnegative integer fields:
+
+```json
+{"input_tokens":120,"cached_input_tokens":80,"output_tokens":24,"reasoning_output_tokens":8}
+```
+
+These are the counts reported by the CLI's `turn.completed` event. For example, a
+resumed thread can include usage from previous turns, so these counts should not
+be used as the current invocation's billing delta.
+
+The action fails without publishing usage if the stream cannot be fully read or
+does not contain exactly one valid `turn.completed` usage record. An all-zero
+record also fails because supported CLI output can use those values when no
+usage update was observed. The reader limits each JSONL record to 16,777,216 UTF-16
+code units to bound memory use. For reproducible telemetry, pin the action by full commit SHA
+and set `codex-version` to an exact CLI version.
 
 ## Permission profiles
 
