@@ -65,6 +65,35 @@ Instead, pass those values through `env:` and quote the shell variables that con
 
 If you have effectively opened up your use of `openai/codex-action` to the world by configuring `allow-users: "*"`, you might find yourself the target of API key abuse. For example, if your repository has nothing to do with crypto, but you suddenly see a large influx of GitHub issues asking about mining Bitcoins, there is a good chance that someone is trying to take advantage of the quota for your `OPENAI_API_KEY` to get Codex to do work on their behalf.
 
+## GitHub OIDC credential scope
+
+Grant `id-token: write` only to the job that needs it. Every step in that job
+can request an identity token. Use trusted actions and restrict the OpenAI
+identity mapping to the intended repository and a trusted ref or workflow.
+
+Pass `prompt` or `prompt-file` so the action launches Codex for you. The proxy
+handles authentication, and the action removes the credentials used to request
+OIDC tokens from Codex's environment. If you omit both inputs, the action sets
+up the proxy without launching Codex. A separate `run: codex exec ...` step
+gets a fresh environment from GitHub. The action cannot filter that environment,
+so Codex can inherit the credentials and request tokens itself.
+
+This action skips `actions/setup-node` in OIDC jobs, so its cache-save script
+does not run. GitHub can still reload action manifests and run automatic post
+steps even when Codex is the last workflow step. If Codex modifies a manifest
+or script that the runner later loads, the modified code can request an OIDC
+token with the job's identity.
+
+`drop-sudo` keeps the runner's user ID. Keep manifests and scripts used by
+later steps, including post steps, outside Codex's writable paths. Even
+`workspace-write` or `:workspace` can expose a local action or cleanup script
+in the checkout.
+
+For untrusted inputs, prefer the [Linux read-only example](../README.md#github-actions-oidc)
+with `drop-sudo`. If Codex needs broad write access, use `unprivileged-user`
+with a separate account that cannot modify or replace those files. Use a
+separate job for each identity.
+
 ## Protecting your `OPENAI_API_KEY`
 
 No doubt your `OPENAI_API_KEY` is an important secret that you do not want to share with the world. **Be sure to use either `drop-sudo` or `unprivileged-user` to ensure it stays secret!**
