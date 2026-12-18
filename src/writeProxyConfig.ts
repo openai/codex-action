@@ -9,7 +9,8 @@ const MODEL_PROVIDER = "codex-action-responses-proxy";
 export async function writeProxyConfig(
   codexHome: string,
   port: number,
-  safetyStrategy: SafetyStrategy
+  safetyStrategy: SafetyStrategy,
+  useDefaultEndpoint: boolean
 ): Promise<void> {
   const configPath = path.join(codexHome, "config.toml");
 
@@ -36,6 +37,9 @@ wire_api = "responses"
 
   // Prepend model_provider at the very top.
   let output = `${header}${existing}${table}`;
+  if (useDefaultEndpoint) {
+    output += "capabilities.cyber_access_programs = true\n";
+  }
 
   if (safetyStrategy === "unprivileged-user") {
     // We know we have already created the CODEX_HOME directory, but it is owned

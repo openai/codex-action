@@ -204,6 +204,47 @@ setInterval(() => {}, 1000);
   }
 );
 
+function writeProxyConfig(t, endpoint) {
+  assert.ok(actionStep("Write Codex proxy config").includes(
+    "USE_DEFAULT_ENDPOINT: ${{ inputs['responses-api-endpoint'] == '' }}"
+  ));
+  const home = mkdtempSync(path.join(tmpdir(), "codex-proxy-config-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const config = path.join(home, "config.toml");
+  const existing = '[model_providers.other]\nname = "Other"\n';
+  writeFileSync(config, existing);
+
+  const result = spawnSync("bash", ["-c", actionScript("Write Codex proxy config")], {
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      ...(endpoint === "" ? oidc : {}),
+      ACTION_PATH: path.dirname(actionPath),
+      CODEX_HOME: home,
+      PROXY_PORT: "12345",
+      SAFETY_STRATEGY: "drop-sudo",
+      USE_DEFAULT_ENDPOINT: String(endpoint === ""),
+    },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const toml = readFileSync(config, "utf8");
+  const [before, proxy] = toml.split("[model_providers.codex-action-responses-proxy]");
+  assert.ok(before.includes(existing));
+  assert.doesNotMatch(before, /cyber_access_programs/);
+  assert.ok(proxy.includes('base_url = "http://127.0.0.1:12345/v1"'));
+  assert.doesNotMatch(toml, /synthetic-credential|env_key|bearer_token|daybreak/);
+  return proxy;
+}
+
+test("the default OpenAI endpoint supports Cyber programs", { skip: process.platform === "win32" }, (t) => {
+  assert.match(writeProxyConfig(t, ""), /^capabilities\.cyber_access_programs = true$/m);
+});
+
+test("custom Responses endpoints do not declare Cyber program support", { skip: process.platform === "win32" }, (t) => {
+  const proxy = writeProxyConfig(t, "https://azure.example/openai/v1/responses");
+  assert.doesNotMatch(proxy, /cyber_access_programs/);
+});
+
 test("Codex launch scrubs job credentials and replaces Node options", { skip: process.platform === "win32" }, (t) => {
   const dir = mkdtempSync(path.join(tmpdir(), "codex-exec-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

@@ -368,12 +368,14 @@ runs:
         ACTION_PATH: ${{ github.action_path }}
         CODEX_HOME: ${{ steps.resolve_home.outputs.codex-home }}
         PROXY_PORT: ${{ steps.read_server_info.outputs.port }}
+        USE_DEFAULT_ENDPOINT: ${{ inputs['responses-api-endpoint'] == '' }}
         SAFETY_STRATEGY: ${{ inputs['safety-strategy'] }}
       run: |
         exec env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_RUNTIME_TOKEN \
           node "$ACTION_PATH/dist/main.js" write-proxy-config \
           --codex-home "$CODEX_HOME" \
           --port "$PROXY_PORT" \
+          --use-default-endpoint "$USE_DEFAULT_ENDPOINT" \
           --safety-strategy "$SAFETY_STRATEGY"
 
     - name: Enable Linux user namespaces for bubblewrap
