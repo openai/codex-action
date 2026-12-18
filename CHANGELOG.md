@@ -1,5 +1,19 @@
 # codex-action Changelog
 
+## [v1.15](https://github.com/openai/codex-action/tree/v1.15) (2026-12-07)
+
+- [#201](https://github.com/openai/codex-action/pull/201) and [#202](https://github.com/openai/codex-action/pull/202) add [GitHub Actions OIDC](./README.md#github-actions-oidc) support so workflows can authenticate to OpenAI without storing an API key.
+- [#197](https://github.com/openai/codex-action/pull/197) and [#198](https://github.com/openai/codex-action/pull/198) remove GitHub OIDC credentials from the Codex process environment and use the runner’s Node.js and npm in jobs with `id-token: write`. Node.js 24 is recommended.
+- [#199](https://github.com/openai/codex-action/pull/199) reject new credentials and endpoint overrides when reusing a Responses API proxy. Omit authentication inputs and `responses-api-endpoint` on subsequent calls in the same job.
+- [#200](https://github.com/openai/codex-action/pull/200) report proxy startup failures as soon as the proxy exits.
+
+## [v1.14](https://github.com/openai/codex-action/tree/v1.14) (2026-11-16)
+
+- [#192](https://github.com/openai/codex-action/pull/192) fix Linux `drop-sudo` socket ACL verification and preserve the runner environment with `sudo-rs` on Ubuntu 26.04.
+- [#187](https://github.com/openai/codex-action/pull/187) prevent Codex output from being interpreted as GitHub Actions workflow commands.
+- [#186](https://github.com/openai/codex-action/pull/186) preserve `TMPDIR` when dropping sudo privileges on Linux.
+- [#184](https://github.com/openai/codex-action/pull/184) preserve UTF-8 characters split across subprocess output chunks, including non-ASCII executable paths.
+
 ## [v1.13](https://github.com/openai/codex-action/tree/v1.13) (2026-10-05)
 
 - [#183](https://github.com/openai/codex-action/pull/183) preserve system service access when restricting runner sockets under Linux `drop-sudo`.
