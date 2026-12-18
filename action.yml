@@ -1,4 +1,4 @@
-name: "Codex Exec Action"
+name: "OpenAI Codex GitHub Action"
 description: "Run `codex exec` with a prompt."
 author: "OpenAI"
 inputs:
