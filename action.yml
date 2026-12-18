@@ -311,10 +311,13 @@ runs:
           args+=(--upstream-url "$UPSTREAM_URL")
         fi
 
+        # Keep the long-lived proxy off the runner's step streams.
+        proxy_log=$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/codex-proxy.XXXXXXXX")
+        trap 'rm -f -- "$proxy_log" || true' EXIT
         printenv "$credential_env" | (
           exec env -u PROXY_API_KEY -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_RUNTIME_TOKEN \
             -u NODE_OPTIONS NODE_OPTIONS=--disable-sigusr1 "${args[@]}"
-        ) &
+        ) >"$proxy_log" 2>&1 &
         proxy_pid=$!
         unset PROXY_API_KEY ACTIONS_ID_TOKEN_REQUEST_TOKEN ACTIONS_RUNTIME_TOKEN
 
@@ -324,11 +327,13 @@ runs:
           if ! kill -0 "$proxy_pid" 2>/dev/null; then
             proxy_exit_code=0
             wait "$proxy_pid" || proxy_exit_code=$?
+            cat "$proxy_log" >&2
             echo "Responses API proxy exited before writing server info (exit code $proxy_exit_code)." >&2
             exit 1
           fi
           if (( SECONDS >= deadline )); then
             kill "$proxy_pid" 2>/dev/null || true
+            cat "$proxy_log" >&2
             echo "Responses API proxy did not write server info within $max_wait_seconds seconds." >&2
             exit 1
           fi
