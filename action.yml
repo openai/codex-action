@@ -2,8 +2,8 @@ name: "OpenAI Codex GitHub Action"
 description: "Run Codex in GitHub Actions for pull request reviews, code changes, and custom automation."
 author: "OpenAI"
 branding:
-  icon: "at-sign"
-  color: "orange"
+  icon: "terminal"
+  color: "gray-dark"
 inputs:
   prompt:
     description: "Inline prompt. To run Codex, supply exactly one of `prompt` or `prompt-file`. Omit both for setup only."
