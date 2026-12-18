@@ -1,5 +1,9 @@
 # codex-action Changelog
 
+## [v1.16](https://github.com/openai/codex-action/tree/v1.16) (2026-12-18)
+
+- [#212](https://github.com/openai/codex-action/pull/212) renames the Marketplace listing to OpenAI Codex GitHub Action and updates its description and branding.
+
 ## [v1.15](https://github.com/openai/codex-action/tree/v1.15) (2026-12-07)
 
 - [#201](https://github.com/openai/codex-action/pull/201) and [#202](https://github.com/openai/codex-action/pull/202) add [GitHub Actions OIDC](./README.md#github-actions-oidc) support so workflows can authenticate to OpenAI without storing an API key.
